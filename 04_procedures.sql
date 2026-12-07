@@ -30,7 +30,7 @@ BEGIN
     -- Step 1: if the cell doesn't exist, THROW
     IF NOT EXISTS (SELECT 1 FROM dbo.Cells WHERE SerialNo = @SerNum)
     BEGIN
-        THROW 50001, 'Cell not found.', 1;
+        ;THROW 50001, 'Cell not found.', 1;
     END;
 
     -- Step 2: get this cell's latest SoH
@@ -40,6 +40,12 @@ BEGIN
     JOIN dbo.TestResults AS tr ON c.CellId = tr.CellId
     WHERE c.SerialNo = @SerNum
     ORDER BY tr.TestDate DESC;
+
+     -- Step 2b: no SoH means we can't grade the cell
+    IF @LatestSoh IS NULL
+    BEGIN
+        ;THROW 50002, 'No SoH recorded for this cell.', 1;
+    END;
 
     -- Step 3: set the grade
     SET @Grade = CASE
@@ -68,5 +74,10 @@ DECLARE @Result CHAR(1);
 EXEC dbo.usp_GradeCell @SerNum = N'C-1006', @Grade = @Result OUTPUT;
 SELECT N'C-1006' AS Cell, @Result AS Grade;
 
+GO
+
+DECLARE @Result CHAR(1);
 EXEC dbo.usp_GradeCell @SerNum = N'C-1008', @Grade = @Result OUTPUT;
 SELECT N'C-1008' AS Cell, @Result AS Grade;
+
+GO
