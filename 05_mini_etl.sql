@@ -1,5 +1,6 @@
 
 DROP TABLE IF EXISTS dbo.StgTestResults;
+DROP TABLE IF EXISTS dbo.EtlRejects;
 
 CREATE TABLE dbo.StgTestResults (
     StgId INT IDENTITY(1, 1) PRIMARY KEY,
@@ -12,6 +13,15 @@ CREATE TABLE dbo.StgTestResults (
     LoadedAt DATETIME2 NOT NULL DEFAULT SYSDATETIME()
 );
 
+CREATE TABLE dbo.EtlRejects (
+    RejectId     INT IDENTITY(1,1) PRIMARY KEY,
+    StgId        INT,
+    SerialNo     NVARCHAR(50),
+    SourceFile   NVARCHAR(100),
+    RejectReason NVARCHAR(100),
+    RejectedAt   DATETIME2 NOT NULL DEFAULT SYSDATETIME()
+);
+ 
 INSERT INTO dbo.StgTestResults (SerialNo, TestDate, CapacityAh, DcirMOhm, SohPct, SourceFile) VALUES
  (N'C-1004',   N'2026-11-20', N'49.800',  N'1.15',  N'96.40',  N'neware_20261120.xlsx'),
  (N'C-1007',   N'2026-11-20', N'99.100',  N'0.88',  N'98.00',  N'neware_20261120.xlsx'),
@@ -40,6 +50,23 @@ WITH Cleaned AS (
     FROM dbo.StgTestResults AS stg
     LEFT JOIN dbo.Cells AS c ON TRIM(stg.SerialNo) = c.SerialNo
 
+),
+Validated AS (
+    SELECT *,
+        CASE 
+            WHEN CellId IS NULL THEN 'Unknown serial'
+            WHEN CleanCapacity IS NULL OR CleanDcir IS NULL OR CleanSoh IS NULL THEN 'Invalid number'
+            WHEN CleanSoh NOT BETWEEN 0 AND 100 THEN 'SoH out of range'
+            WHEN CleanDate IS NULL THEN 'Invalid test date'
+        END AS RejectReason
+    FROM Cleaned
 )
+INSERT INTO dbo.EtlRejects (StgId, SerialNo, SourceFile, RejectReason)
+SELECT StgId,CleanSerial, SourceFile, RejectReason
+FROM Validated
+WHERE RejectReason IS NOT NULL;
 
-SELECT * FROM Cleaned;
+SELECT * FROM dbo.EtlRejects;
+
+
+
