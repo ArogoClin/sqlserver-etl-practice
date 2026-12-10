@@ -41,6 +41,8 @@ GO
 --SELECT StgId, TRIM(SerialNo) AS SerialNo, TRY_CAST(NULLIF(TRIM(TestDate), '') AS DATE) AS TestDate, TRY_CAST(TRIM(CapacityAh) AS DECIMAL(6, 3)) AS CapacityAh, TRY_CAST(SohPct AS DECIMAL(5, 2)) AS SohPct
 --FROM dbo.StgTestResults;
 
+DROP TABLE IF EXISTS #Validated;
+
 WITH Cleaned AS (
     SELECT stg.StgId, stg.SourceFile, TRIM(stg.SerialNo) AS Cleanserial, c.CellId, 
         TRY_CAST(NULLIF(TRIM(stg.TestDate), '') AS DATE) AS CleanDate,
@@ -61,12 +63,52 @@ Validated AS (
         END AS RejectReason
     FROM Cleaned
 )
-INSERT INTO dbo.EtlRejects (StgId, SerialNo, SourceFile, RejectReason)
-SELECT StgId,CleanSerial, SourceFile, RejectReason
-FROM Validated
-WHERE RejectReason IS NOT NULL;
 
-SELECT * FROM dbo.EtlRejects;
+
+SELECT *
+INTO #Validated
+FROM Validated;
+BEGIN TRY
+    ;BEGIN TRANSACTION;
+        INSERT INTO dbo.EtlRejects (StgId, SerialNo, SourceFile, RejectReason)
+        SELECT StgId,CleanSerial, SourceFile, RejectReason
+        FROM #Validated
+        WHERE RejectReason IS NOT NULL;
+
+        MERGE dbo.TestResults AS target                    -- the table we're changing (your phone)
+        USING (
+            SELECT CellId, CleanDate, CleanCapacity, CleanDcir, CleanSoh
+            FROM #Validated
+            WHERE RejectReason IS NULL                     -- only the good rows (the friend's list)
+        ) AS source
+        ON  target.CellId   = source.CellId                -- how we recognise "the same test":
+        AND target.TestDate = source.CleanDate             -- same cell AND same date
+        WHEN MATCHED THEN                                  -- already in TestResults -> update it
+            UPDATE SET target.CapacityAh = source.CleanCapacity,
+                    target.DcirMOhm   = source.CleanDcir,
+                    target.SohPct     = source.CleanSoh
+        WHEN NOT MATCHED BY TARGET THEN                    -- not in TestResults -> add it
+            INSERT (CellId, TestDate, CapacityAh, DcirMOhm, SohPct)
+    
+            VALUES (source.CellId, source.CleanDate, source.CleanCapacity, source.CleanDcir, source.CleanSoh);
+    
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH 
+    IF @@TRANCOUNT > 0
+        ROLLBACK TRANSACTION;
+    ;THROW;
+END CATCH;
+
+SELECT * FROM #Validated;      
+SELECT * FROM dbo.EtlRejects;  
+
+SELECT COUNT(*) FROM dbo.EtlRejects;
+
+SELECT COUNT(*) FROM dbo.TestResults;   
+
+SELECT * FROM dbo.TestResults
+WHERE CellId = 1;                        
 
 
 
