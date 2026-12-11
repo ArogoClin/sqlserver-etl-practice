@@ -21,6 +21,20 @@ CREATE TABLE dbo.EtlRejects (
     RejectReason NVARCHAR(100),
     RejectedAt   DATETIME2 NOT NULL DEFAULT SYSDATETIME()
 );
+
+IF OBJECT_ID('dbo.EtlRunLog') IS NULL
+
+CREATE TABLE dbo.EtlRunLog (
+    RunId        INT IDENTITY(1,1) PRIMARY KEY,
+    StartedAt    DATETIME2 NOT NULL,
+    EndedAt      DATETIME2 NULL,
+    RowsRead     INT NULL,
+    RowsInserted INT NULL,
+    RowsUpdated  INT NULL,
+    RowsRejected INT NULL,
+    Status       NVARCHAR(20) NOT NULL,
+    ErrorMessage NVARCHAR(4000) NULL
+);
  
 INSERT INTO dbo.StgTestResults (SerialNo, TestDate, CapacityAh, DcirMOhm, SohPct, SourceFile) VALUES
  (N'C-1004',   N'2026-11-20', N'49.800',  N'1.15',  N'96.40',  N'neware_20261120.xlsx'),
@@ -68,6 +82,13 @@ Validated AS (
 SELECT *
 INTO #Validated
 FROM Validated;
+
+DECLARE @MergeActions TABLE(ActionTaken NVARCHAR(10));
+DECLARE @StartedAt    DATETIME2 = SYSDATETIME();
+DECLARE @RowsRead     INT = (SELECT COUNT(*) FROM #Validated);  
+DECLARE @RowsRejected INT = (SELECT COUNT(*) FROM #Validated WHERE RejectReason IS NOT NULL);
+DECLARE @RowsInserted INT, @RowsUpdated INT;
+
 BEGIN TRY
     ;BEGIN TRANSACTION;
         INSERT INTO dbo.EtlRejects (StgId, SerialNo, SourceFile, RejectReason)
@@ -90,25 +111,28 @@ BEGIN TRY
         WHEN NOT MATCHED BY TARGET THEN                    -- not in TestResults -> add it
             INSERT (CellId, TestDate, CapacityAh, DcirMOhm, SohPct)
     
-            VALUES (source.CellId, source.CleanDate, source.CleanCapacity, source.CleanDcir, source.CleanSoh);
-    
+            VALUES (source.CellId, source.CleanDate, source.CleanCapacity, source.CleanDcir, source.CleanSoh)
+        OUTPUT $action INTO @MergeActions;
+
     COMMIT TRANSACTION;
+
+    SELECT @RowsInserted = SUM(CASE WHEN ActionTaken = 'INSERT' THEN 1 ELSE 0 END),
+       @RowsUpdated  = SUM(CASE WHEN ActionTaken = 'UPDATE' THEN 1 ELSE 0 END)
+    FROM @MergeActions;
+
+    INSERT INTO dbo.EtlRunLog (StartedAt, EndedAt, RowsRead, RowsRejected, RowsInserted, RowsUpdated, Status)
+    VALUES(@StartedAt, SYSDATETIME(), @RowsRead, @RowsRejected, @RowsInserted, @RowsUpdated, 'Succeeded')
 END TRY
 BEGIN CATCH 
     IF @@TRANCOUNT > 0
         ROLLBACK TRANSACTION;
+    INSERT INTO dbo.EtlRunLog (StartedAt, EndedAt, RowsRead, RowsRejected, RowsInserted, RowsUpdated, Status, ErrorMessage)
+    VALUES(@StartedAt, SYSDATETIME(), @RowsRead, @RowsRejected, @RowsInserted, @RowsUpdated, 'Failed', ERROR_MESSAGE())
     ;THROW;
 END CATCH;
+  
 
-SELECT * FROM #Validated;      
-SELECT * FROM dbo.EtlRejects;  
-
-SELECT COUNT(*) FROM dbo.EtlRejects;
-
-SELECT COUNT(*) FROM dbo.TestResults;   
-
-SELECT * FROM dbo.TestResults
-WHERE CellId = 1;                        
+SELECT * FROM dbo.EtlRunLog;
 
 
 
