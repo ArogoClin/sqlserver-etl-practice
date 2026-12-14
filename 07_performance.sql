@@ -19,11 +19,42 @@ SELECT
 FROM GENERATE_SERIES(1, 500000);
 
 CREATE NONCLUSTERED INDEX IX_BigTests_CellId_TestDate
-ON dbo.BigTests (CellId, TestDate DESC);
+ON dbo.BigTests (CellId, TestDate DESC)
+INCLUDE (SohPct)
+WITH (DROP_EXISTING = ON);
 
 SELECT COUNT(*) FROM dbo.BigTests;                     -- expect 500000
-
 SELECT TestId, TestDate, SohPct
 FROM dbo.BigTests
 WHERE CellId = 42
 ORDER BY TestDate DESC;
+
+WITH NumberedCells AS(
+    SELECT SerialNo, CellId,
+    ROW_NUMBER() OVER (
+            PARTITION BY SerialNo          -- one group per serial
+            ORDER BY CellId
+            
+        ) AS RowNum
+FROM dbo.Cells
+)
+
+SELECT * FROM NumberedCells WHERE RowNum > 1;
+
+
+SELECT SerialNo, COUNT(SerialNo) AS CellCount
+FROM dbo.Cells
+GROUP BY SerialNo
+HAVING COUNT(SerialNo) > 1;
+
+
+CREATE NONCLUSTERED INDEX IX_BigTests_TestDate
+ON dbo.BigTests (TestDate);
+
+SELECT COUNT(*)
+FROM dbo.BigTests
+WHERE YEAR(TestDate) = 2025 AND MONTH(TestDate) = 3;
+
+SELECT COUNT(*)
+FROM dbo.BigTests
+WHERE TestDate >= '2025-03-01' AND TestDate < '2025-04-01';
